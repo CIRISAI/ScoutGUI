@@ -1,4 +1,9 @@
-import { describe, expect, it } from '@jest/globals';
+// Jest provides these at run time. The repo has no @types/jest, and under pnpm
+// '@jest/globals' is not resolvable from the app, so they are declared here.
+declare const describe: (name: string, fn: () => void) => void;
+declare const it: (name: string, fn: () => void) => void;
+declare const expect: (value: unknown) => any;
+
 import {
   availableDmas,
   conscienceChecks,
