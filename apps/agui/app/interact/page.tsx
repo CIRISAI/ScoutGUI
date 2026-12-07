@@ -1,4 +1,6 @@
 'use client';
+import { REASONING_STAGES, visibleStages, availableDmas, idmaChip, idmaView, hasLegacyEpistemicScores } from '../../lib/reasoning-events';
+import { IdmaRulePanel, ConscienceChecksPanel, SecondPassPanel, TONE_CHIP } from '../../components/reasoning/ReasoningPanels';
 
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -276,8 +278,8 @@ export default function InteractPage() {
     sendMessageMutation.mutate(msgToSend);
   };
 
-  // v1.9.3: 8 events (7 core + 1 optional TSASPDMA for tool actions)
-  const stageNames = ['thought_start', 'snapshot_and_context', 'dma_results', 'idma_result', 'tsaspdma_result', 'aspdma_result', 'conscience_result', 'action_result'];
+  // Agent 2.x and 3.0 (trace format 4.0.0) stages; see lib/reasoning-events.ts
+  const stageNames: readonly string[] = REASONING_STAGES;
 
   // Get stage number based on position
   const getStageNumber = (stageName: string): string => {
@@ -351,13 +353,10 @@ export default function InteractPage() {
     renderExpandableData: (data: any, depth: number) => React.ReactNode;
     initialSelected?: 'csdma' | 'dsdma' | 'pdma';
   }> = ({ data, renderExpandableData, initialSelected = 'csdma' }) => {
-    const [selectedDMA, setSelectedDMA] = useState<'csdma' | 'dsdma' | 'pdma'>(initialSelected);
-
-    const dmaTypes = [
-      { key: 'csdma', label: 'Common Sense', icon: 'CS', field: 'csdma' },
-      { key: 'dsdma', label: 'Domain Specific', icon: 'DS', field: 'dsdma' },
-      { key: 'pdma', label: 'Ethical', icon: 'E', field: 'pdma' }
-    ];
+    // Agent 3.0 sends only the ethical evaluator; show the tabs the event actually carries.
+    const dmaTypes = availableDmas(data).map(dma => ({ ...dma, field: dma.key }));
+    const [chosenDMA, setSelectedDMA] = useState<'csdma' | 'dsdma' | 'pdma'>(initialSelected);
+    const selectedDMA = dmaTypes.some(d => d.key === chosenDMA) ? chosenDMA : (dmaTypes[0]?.key ?? chosenDMA);
 
     const otherFields = Object.keys(data).filter(
       key => !['csdma', 'dsdma', 'pdma', 'dma_outputs'].includes(key)
@@ -516,21 +515,51 @@ export default function InteractPage() {
     }
 
     // Special rendering for idma_result (v1.9.3 - Identity/Epistemic Check)
+    if (stageName === 'verb_second_pass_result') {
+      const otherFields = Object.keys(data).filter(
+        key => !['verb', 'original_action', 'final_action', 'final_reasoning', 'refused_without_wa_approval', 'thought_id', 'task_id', 'event_type', 'timestamp'].includes(key)
+      );
+      return (
+        <div className="space-y-3">
+          <SecondPassPanel data={data} />
+          {otherFields.length > 0 && (
+            <details>
+              <summary className="cursor-pointer text-gray-600 hover:bg-gray-100 px-2 py-1 rounded text-xs">
+                📋 View details ({otherFields.length} more fields)
+              </summary>
+              <div className="ml-2 mt-2 space-y-1 border-l-2 border-gray-300 pl-2">
+                {otherFields.map(field => (
+                  <div key={field} className="py-1">
+                    <span className="text-blue-600 font-medium text-xs mr-2">{field}:</span>
+                    {renderExpandableData(data[field], 2)}
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
+        </div>
+      );
+    }
+
     if (stageName === 'idma_result') {
-      const isFragile = data.is_fragile ?? false;
-      const fragilityReason = data.fragility_reason || null;
+      const idma = idmaView(data);
+      const isFragile = idma.fragile ?? false;
+      const fragilityReason = idma.fragilityReason;
       const epistemicHumility = data.epistemic_humility ?? null;
       const diversityScore = data.diversity_score ?? null;
       const correlationFactors = data.correlation_factors || [];
 
       const otherFields = Object.keys(data).filter(
-        key => !['is_fragile', 'fragility_reason', 'epistemic_humility', 'diversity_score', 'correlation_factors', 'thought_id', 'event_type', 'timestamp'].includes(key)
+        key => !['is_fragile', 'fragility_reason', 'epistemic_humility', 'diversity_score', 'correlation_factors', 'rule_outcome', 'rule_requirements', 'change_standing', 'missing', 'thought_id', 'event_type', 'timestamp'].includes(key) && data[key] !== null && !(Array.isArray(data[key]) && data[key].length === 0)
       );
 
       return (
         <div className="space-y-3">
-          {/* Fragility Status */}
-          <div className={`flex items-center gap-3 border rounded-lg p-3 ${
+          {/* Agent 3.0: what the signed rules give this request */}
+          <IdmaRulePanel data={data} />
+
+          {/* Fragility Status (agent 2.x; 3.0 no longer produces it) */}
+          <div hidden={idma.fragile === null} className={`flex items-center gap-3 border rounded-lg p-3 ${
             isFragile ? 'bg-yellow-50 border-yellow-300' : 'bg-green-50 border-green-200'
           }`}>
             <div className="flex-1">
@@ -768,7 +797,7 @@ export default function InteractPage() {
       const transparencyOk = reasoningTransparency === 1;
 
       const otherFields = Object.keys(data).filter(
-        key => !['conscience_passed', 'epistemic_data', 'conscience_override_reason', 'selected_action'].includes(key)
+        key => !['conscience_passed', 'epistemic_data', 'conscience_override_reason', 'selected_action', 'shard_outcomes', 'voice_check', 'governance_record_check', 'governance_rule_checks', 'fidelity_check'].includes(key)
       );
 
       return (
@@ -791,19 +820,22 @@ export default function InteractPage() {
             </div>
           </div>
 
+          {/* Agent 3.0: the voice, governance and fidelity checks */}
+          <ConscienceChecksPanel data={data} />
+
           {/* Epistemic Data */}
           <div>
             <div className="text-blue-600 font-semibold mb-2">Epistemic Values:</div>
             <div className="grid grid-cols-2 gap-2">
               {/* Entropy */}
-              <div className={`p-2 rounded border ${entropyOk ? 'bg-green-50 border-green-200' : 'bg-yellow-50 border-yellow-200'}`}>
+              <div hidden={!hasLegacyEpistemicScores(data)} className={`p-2 rounded border ${entropyOk ? 'bg-green-50 border-green-200' : 'bg-yellow-50 border-yellow-200'}`}>
                 <div className="text-xs font-medium text-gray-600">Entropy Level</div>
                 <div className="text-lg font-bold">{entropyLevel !== null ? entropyLevel.toFixed(2) : 'N/A'}</div>
                 <div className="text-xs text-gray-500">{entropyOk ? '✓ < 0.4' : '⚠ Must be < 0.4'}</div>
               </div>
 
               {/* Coherence */}
-              <div className={`p-2 rounded border ${coherenceOk ? 'bg-green-50 border-green-200' : 'bg-yellow-50 border-yellow-200'}`}>
+              <div hidden={!hasLegacyEpistemicScores(data)} className={`p-2 rounded border ${coherenceOk ? 'bg-green-50 border-green-200' : 'bg-yellow-50 border-yellow-200'}`}>
                 <div className="text-xs font-medium text-gray-600">Coherence Level</div>
                 <div className="text-lg font-bold">{coherenceLevel !== null ? coherenceLevel.toFixed(2) : 'N/A'}</div>
                 <div className="text-xs text-gray-500">{coherenceOk ? '✓ > 0.6' : '⚠ Must be > 0.6'}</div>
@@ -1290,12 +1322,8 @@ export default function InteractPage() {
                                                 {idmaStage && (
                                                   <>
                                                     <span className="text-gray-400">→</span>
-                                                    <span className={`px-1.5 py-0.5 rounded font-bold ${
-                                                      idmaStage.data?.is_fragile
-                                                        ? 'bg-yellow-100 text-yellow-800'
-                                                        : 'bg-green-100 text-green-800'
-                                                    }`} title={idmaStage.data?.is_fragile ? `Fragile: ${idmaStage.data?.fragility_reason || 'Unknown'}` : 'Identity check stable'}>
-                                                      ID{idmaStage.data?.is_fragile ? '⚠' : '✓'}
+                                                    <span className={`px-1.5 py-0.5 rounded font-bold ${TONE_CHIP[idmaChip(idmaStage.data).tone]}`} title={idmaChip(idmaStage.data).title}>
+                                                      {idmaChip(idmaStage.data).label}
                                                     </span>
                                                   </>
                                                 )}
@@ -1381,7 +1409,7 @@ export default function InteractPage() {
                                             </summary>
                                             <div className="p-2 bg-gray-100 space-y-1">
                                               {/* H3ERE Stages */}
-                                              {stageNames.map(stageName => {
+                                              {visibleStages(thought.stages).map(stageName => {
                                               const stage = thought.stages.get(stageName);
                                               if (!stage) {
                                                 return (
@@ -1597,12 +1625,8 @@ export default function InteractPage() {
                                           {idmaStage && (
                                             <>
                                               <span className="text-gray-400">→</span>
-                                              <span className={`px-1.5 py-0.5 rounded font-bold ${
-                                                idmaStage.data?.is_fragile
-                                                  ? 'bg-yellow-100 text-yellow-800'
-                                                  : 'bg-green-100 text-green-800'
-                                              }`} title={idmaStage.data?.is_fragile ? `Fragile: ${idmaStage.data?.fragility_reason || 'Unknown'}` : 'Identity check stable'}>
-                                                ID{idmaStage.data?.is_fragile ? '⚠' : '✓'}
+                                              <span className={`px-1.5 py-0.5 rounded font-bold ${TONE_CHIP[idmaChip(idmaStage.data).tone]}`} title={idmaChip(idmaStage.data).title}>
+                                                {idmaChip(idmaStage.data).label}
                                               </span>
                                             </>
                                           )}
@@ -1688,7 +1712,7 @@ export default function InteractPage() {
                                       </summary>
                                       <div className="p-2 bg-gray-100 space-y-1">
                                         {/* H3ERE Stages */}
-                                        {stageNames.map(stageName => {
+                                        {visibleStages(thought.stages).map(stageName => {
                                         const stage = thought.stages.get(stageName);
                                         if (!stage) {
                                           return (
