@@ -1,4 +1,6 @@
 'use client';
+import { REASONING_STAGES, visibleStages, availableDmas, idmaChip, idmaView, hasLegacyEpistemicScores } from '../lib/reasoning-events';
+import { IdmaRulePanel, ConscienceChecksPanel, SecondPassPanel, TONE_CHIP } from '../components/reasoning/ReasoningPanels';
 
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -336,13 +338,10 @@ export default function InteractPage() {
     renderExpandableData: (data: any, depth: number) => React.ReactNode;
     initialSelected?: 'csdma' | 'dsdma' | 'pdma';
   }> = ({ data, renderExpandableData, initialSelected = 'csdma' }) => {
-    const [selectedDMA, setSelectedDMA] = useState<'csdma' | 'dsdma' | 'pdma'>(initialSelected);
-
-    const dmaTypes = [
-      { key: 'csdma', label: 'Common Sense', icon: 'CS', field: 'csdma' },
-      { key: 'dsdma', label: 'Domain Specific', icon: 'DS', field: 'dsdma' },
-      { key: 'pdma', label: 'Ethical', icon: 'E', field: 'pdma' }
-    ];
+    // Agent 3.0 sends only the ethical evaluator; show the tabs the event actually carries.
+    const dmaTypes = availableDmas(data).map(dma => ({ ...dma, field: dma.key }));
+    const [chosenDMA, setSelectedDMA] = useState<'csdma' | 'dsdma' | 'pdma'>(initialSelected);
+    const selectedDMA = dmaTypes.some(d => d.key === chosenDMA) ? chosenDMA : (dmaTypes[0]?.key ?? chosenDMA);
 
     const otherFields = Object.keys(data).filter(
       key => !['csdma', 'dsdma', 'pdma', 'dma_outputs'].includes(key)
@@ -577,7 +576,7 @@ export default function InteractPage() {
       const transparencyOk = reasoningTransparency === 1;
 
       const otherFields = Object.keys(data).filter(
-        key => !['conscience_passed', 'epistemic_data', 'conscience_override_reason', 'selected_action'].includes(key)
+        key => !['conscience_passed', 'epistemic_data', 'conscience_override_reason', 'selected_action', 'shard_outcomes', 'voice_check', 'governance_record_check', 'governance_rule_checks', 'fidelity_check'].includes(key)
       );
 
       return (
@@ -600,19 +599,22 @@ export default function InteractPage() {
             </div>
           </div>
 
+          {/* Agent 3.0: the voice, governance and fidelity checks */}
+          <ConscienceChecksPanel data={data} />
+
           {/* Epistemic Data */}
           <div>
             <div className="text-blue-600 font-semibold mb-2">Epistemic Values:</div>
             <div className="grid grid-cols-2 gap-2">
               {/* Entropy */}
-              <div className={`p-2 rounded border ${entropyOk ? 'bg-green-50 border-green-200' : 'bg-yellow-50 border-yellow-200'}`}>
+              <div hidden={!hasLegacyEpistemicScores(data)} className={`p-2 rounded border ${entropyOk ? 'bg-green-50 border-green-200' : 'bg-yellow-50 border-yellow-200'}`}>
                 <div className="text-xs font-medium text-gray-600">Entropy Level</div>
                 <div className="text-lg font-bold">{entropyLevel !== null ? entropyLevel.toFixed(2) : 'N/A'}</div>
                 <div className="text-xs text-gray-500">{entropyOk ? '✓ < 0.4' : '⚠ Must be < 0.4'}</div>
               </div>
 
               {/* Coherence */}
-              <div className={`p-2 rounded border ${coherenceOk ? 'bg-green-50 border-green-200' : 'bg-yellow-50 border-yellow-200'}`}>
+              <div hidden={!hasLegacyEpistemicScores(data)} className={`p-2 rounded border ${coherenceOk ? 'bg-green-50 border-green-200' : 'bg-yellow-50 border-yellow-200'}`}>
                 <div className="text-xs font-medium text-gray-600">Coherence Level</div>
                 <div className="text-lg font-bold">{coherenceLevel !== null ? coherenceLevel.toFixed(2) : 'N/A'}</div>
                 <div className="text-xs text-gray-500">{coherenceOk ? '✓ > 0.6' : '⚠ Must be > 0.6'}</div>
